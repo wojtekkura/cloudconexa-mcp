@@ -72,6 +72,51 @@ uvx --from "cloudconnexa-mcp @ https://github.com/wojtekkura/cloudconexa-mcp/arc
 > **Note** — the tenant is parsed automatically from the `client_id` (CloudConnexa
 > issues IDs in the form `<id>.<tenant>`), so no extra config is needed.
 
+### Linux VM / headless (no OS credential store)
+
+A headless Linux VM typically has no `SecretService` daemon running (no
+`gnome-keyring` / `kwallet`), so the OS credential store is unavailable. In that
+case skip the `setup` command and inject the credentials as **environment
+variables** — `load_credentials()` reads env vars first and silently ignores a
+missing keyring backend.
+
+For an ad-hoc shell:
+
+```bash
+export CLOUDCONNEXA_CLIENT_ID="<your client id>.<your tenant>"
+export CLOUDCONNEXA_CLIENT_SECRET="<your client secret>"
+cloudconnexa-mcp
+```
+
+For a systemd-managed install, use `EnvironmentFile` so the secrets stay off
+the process command line and out of the unit file:
+
+```ini
+# /etc/systemd/system/cloudconnexa-mcp.service
+[Service]
+EnvironmentFile=/etc/cloudconnexa-mcp.env
+ExecStart=/usr/local/bin/uvx --from "cloudconnexa-mcp @ https://github.com/wojtekkura/cloudconexa-mcp/archive/refs/heads/main.tar.gz" cloudconnexa-mcp
+Restart=on-failure
+```
+
+The matching `/etc/cloudconnexa-mcp.env` (mode `0600`, owner = service user):
+
+```
+CLOUDCONNEXA_CLIENT_ID=<your client id>.<your tenant>
+CLOUDCONNEXA_CLIENT_SECRET=<your client secret>
+```
+
+Notes:
+
+- `cloudconnexa-mcp setup` needs an interactive TTY, so it isn't useful from a
+  systemd unit. On a headless host it detects the missing keyring backend and
+  exits with a pointer to this section.
+- For a real OS keyring on **desktop** Linux (gnome-keyring / KWallet), install
+  the optional extras: `uv pip install "cloudconnexa-mcp[linux-keyring]"`.
+  Not needed on a headless VM — env vars cover it.
+- Set `CLOUDCONNEXA_LOG_LEVEL=DEBUG` and the server logs at startup which
+  source (`env` vs `keyring`) supplied each credential.
+
 ## 2. Add to Claude Desktop
 
 Edit `%APPDATA%\Claude\claude_desktop_config.json` (Windows) or
