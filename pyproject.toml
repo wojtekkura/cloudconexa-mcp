@@ -27,6 +27,12 @@ dev = [
     "respx>=0.21",
     "types-requests",
 ]
+# Real OS keyring backend for desktop Linux (gnome-keyring / KWallet via DBus).
+# Not needed on a headless VM — env vars are the supported path there.
+linux-keyring = [
+    "secretstorage>=3.3",
+    "jeepney>=0.8",
+]
 
 [project.scripts]
 cloudconnexa-mcp = "cloudconnexa_mcp.cli:main"

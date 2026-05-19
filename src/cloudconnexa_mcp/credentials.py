@@ -10,11 +10,15 @@ then keyring. The Claude Desktop config never needs to contain secrets.
 from __future__ import annotations
 
 import getpass
+import logging
 import os
 import sys
 from dataclasses import dataclass
 
 import keyring
+import keyring.backends.fail
+
+logger = logging.getLogger(__name__)
 
 # Each credential lives under its own target so a single ``cmdkey`` command
 # per credential just works on Windows (cmdkey overwrites entries with the
@@ -57,6 +61,21 @@ class Credentials:
         return f"https://{self.tenant}{self.api_host_suffix}"
 
 
+def _keyring_backend_available() -> bool:
+    """True if a real OS keyring backend is available.
+
+    On a headless Linux VM with no SecretService / KWallet daemon, ``keyring``
+    falls back to ``keyring.backends.fail.Keyring`` which raises on every
+    operation. The setup CLIs use this to short-circuit with a helpful message
+    pointing at the env-var path instead.
+    """
+    try:
+        backend = keyring.get_keyring()
+    except Exception:
+        return False
+    return not isinstance(backend, keyring.backends.fail.Keyring)
+
+
 def _keyring_get(service: str) -> str | None:
     """Read a credential, regardless of which username field was used to write it.
 
@@ -77,8 +96,11 @@ def _keyring_get(service: str) -> str | None:
 
 
 def load_credentials() -> Credentials:
-    client_id = os.environ.get(ENV_CLIENT_ID) or _keyring_get(SERVICE_CLIENT_ID)
-    client_secret = os.environ.get(ENV_CLIENT_SECRET) or _keyring_get(SERVICE_CLIENT_SECRET)
+    env_id = os.environ.get(ENV_CLIENT_ID)
+    env_secret = os.environ.get(ENV_CLIENT_SECRET)
+
+    client_id = env_id or _keyring_get(SERVICE_CLIENT_ID)
+    client_secret = env_secret or _keyring_get(SERVICE_CLIENT_SECRET)
     api_host_suffix = os.environ.get(ENV_API_HOST_SUFFIX, DEFAULT_API_HOST_SUFFIX)
 
     if not api_host_suffix.startswith("."):
@@ -98,6 +120,12 @@ def load_credentials() -> Credentials:
             f"{ENV_CLIENT_ID} / {ENV_CLIENT_SECRET} environment variables."
         )
 
+    logger.debug(
+        "Loaded CloudConnexa credentials: client_id=%s client_secret=%s",
+        "env" if env_id else "keyring",
+        "env" if env_secret else "keyring",
+    )
+
     return Credentials(
         client_id=client_id,
         client_secret=client_secret,
@@ -106,6 +134,14 @@ def load_credentials() -> Credentials:
 
 
 def run_setup() -> None:
+    if not _keyring_backend_available():
+        sys.exit(
+            "No OS keyring backend is available on this system "
+            "(typical on a headless Linux VM with no SecretService/KWallet daemon).\n"
+            f"Set {ENV_CLIENT_ID} and {ENV_CLIENT_SECRET} as environment variables instead — "
+            "see the 'Linux VM / headless' section in the README."
+        )
+
     print(f"cloudconnexa-mcp credential setup (prefix: {SERVICE_PREFIX})")
     print("Credentials are stored in your OS credential store. Press Enter to keep existing values.\n")
 
@@ -137,6 +173,14 @@ def run_setup() -> None:
 
 
 def run_delete() -> None:
+    if not _keyring_backend_available():
+        print(
+            "No OS keyring backend is available on this system — nothing to delete. "
+            f"If you set credentials via env vars, unset {ENV_CLIENT_ID} and {ENV_CLIENT_SECRET} "
+            "in your shell or systemd unit."
+        )
+        return
+
     print(f"cloudconnexa-mcp — deleting credentials (prefix: {SERVICE_PREFIX})")
     for service in (SERVICE_CLIENT_ID, SERVICE_CLIENT_SECRET):
         deleted = False
